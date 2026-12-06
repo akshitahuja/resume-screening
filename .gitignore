@@ -6,3 +6,4 @@ data/*.db
 data/uploads/*
 !data/uploads/jds/.gitkeep
 !data/uploads/resumes/.gitkeep
+/Nasco AI Architect/
