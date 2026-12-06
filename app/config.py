@@ -24,5 +24,13 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini").strip()
 
+# Used only when the database is completely fresh. Streamlit Community Cloud
+# exposes root-level entries from its Secrets settings as environment variables.
+BOOTSTRAP_ADMIN_USERNAME = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "admin").strip()
+BOOTSTRAP_ADMIN_DISPLAY_NAME = os.getenv(
+    "BOOTSTRAP_ADMIN_DISPLAY_NAME", "Administrator"
+).strip()
+BOOTSTRAP_ADMIN_PASSWORD = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
+
 for directory in (DATA_DIR, JD_UPLOAD_DIR, RESUME_UPLOAD_DIR, DB_PATH.parent):
     directory.mkdir(parents=True, exist_ok=True)

@@ -11,9 +11,17 @@ import streamlit as st
 from app.auth import (
     generate_session_token, hash_password, hash_session_token, verify_password,
 )
-from app.config import OPENAI_API_KEY, GROQ_API_KEY, JD_UPLOAD_DIR, RESUME_UPLOAD_DIR
+from app.config import (
+    BOOTSTRAP_ADMIN_DISPLAY_NAME,
+    BOOTSTRAP_ADMIN_PASSWORD,
+    BOOTSTRAP_ADMIN_USERNAME,
+    OPENAI_API_KEY,
+    GROQ_API_KEY,
+    JD_UPLOAD_DIR,
+    RESUME_UPLOAD_DIR,
+)
 from app.db import (
-    init_db, create_job, list_jobs, get_job, create_candidate, list_candidates,
+    init_db, bootstrap_admin, create_job, list_jobs, get_job, create_candidate, list_candidates,
     get_candidate, save_assessment, update_candidate_name, create_user,
     create_auth_session, get_user_by_session_hash, get_user_by_username,
     list_users, revoke_auth_session,
@@ -23,6 +31,11 @@ from app.ai_service import extract_jd_requirements, analyze_resume
 
 st.set_page_config(page_title="Resume Intelligence Assistant", page_icon="🧭", layout="wide")
 init_db()
+bootstrap_admin(
+    BOOTSTRAP_ADMIN_USERNAME,
+    BOOTSTRAP_ADMIN_DISPLAY_NAME,
+    BOOTSTRAP_ADMIN_PASSWORD,
+)
 
 st.markdown("""
 <style>
@@ -619,6 +632,11 @@ def login_screen():
     st.caption("Sign in to access candidate screening.")
     left, center, right = st.columns([1, 1.2, 1])
     with center:
+        if not list_users():
+            st.warning(
+                "No administrator account is configured. Add "
+                "`BOOTSTRAP_ADMIN_PASSWORD` to the deployment secrets, then reboot the app."
+            )
         with st.form("login_form"):
             username = st.text_input("Username", autocomplete="username")
             password = st.text_input("Password", type="password", autocomplete="current-password")

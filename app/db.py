@@ -83,6 +83,33 @@ def init_db() -> None:
             conn.execute("ALTER TABLE candidates ADD COLUMN uploaded_by_user_id INTEGER")
 
 
+def bootstrap_admin(username: str, display_name: str, password: str) -> bool:
+    """Create the sole initial admin only when the users table is empty."""
+    if not password:
+        return False
+    username = username.strip().lower()
+    display_name = display_name.strip()
+    if not username or not display_name:
+        raise ValueError("Bootstrap admin username and display name are required.")
+
+    # Keep the empty-table check and insert in one write transaction so two
+    # simultaneous first requests cannot create competing bootstrap users.
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            return False
+        from app.auth import hash_password
+
+        conn.execute(
+            """INSERT INTO users (
+                username, display_name, role, password_hash, is_active,
+                created_at, created_by_user_id
+            ) VALUES (?, ?, 'admin', ?, 1, ?, NULL)""",
+            (username, display_name, hash_password(password), now_iso()),
+        )
+    return True
+
+
 def create_user(data: dict[str, Any]) -> int:
     role = data.get("role", "recruiter")
     if role not in {"admin", "recruiter"}:

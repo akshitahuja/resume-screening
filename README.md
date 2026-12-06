@@ -60,6 +60,29 @@ Add your API key to `.env`, then run:
 streamlit run streamlit_app.py
 ```
 
+## Streamlit Community Cloud deployment
+
+The SQLite database is not committed to Git, so a new cloud deployment starts
+without local user accounts. In the app's **Settings → Secrets**, configure the
+initial administrator alongside the API configuration:
+
+```toml
+LLM_PROVIDER = "groq"
+GROQ_API_KEY = "your-groq-api-key"
+
+BOOTSTRAP_ADMIN_USERNAME = "admin"
+BOOTSTRAP_ADMIN_DISPLAY_NAME = "Administrator"
+BOOTSTRAP_ADMIN_PASSWORD = "choose-a-unique-password-of-12-or-more-characters"
+```
+
+Reboot the app after saving the secrets. The administrator is created only when
+the users table is empty, and the password is stored only as a salted PBKDF2 hash.
+After signing in, create recruiter accounts from **Recruiter Accounts**.
+
+Because Community Cloud's local filesystem is not durable storage, SQLite data
+can be lost when the app is redeployed or restarted. Use a managed database and
+durable object storage before relying on this deployment for production data.
+
 ## Typical workflow
 
 1. Open **Create Job Opening**.
