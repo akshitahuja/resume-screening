@@ -1,6 +1,5 @@
 import json
 import re
-import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -17,8 +16,6 @@ from app.config import (
     BOOTSTRAP_ADMIN_USERNAME,
     OPENAI_API_KEY,
     GROQ_API_KEY,
-    JD_UPLOAD_DIR,
-    RESUME_UPLOAD_DIR,
 )
 from app.db import (
     init_db, bootstrap_admin, create_job, list_jobs, get_job, create_candidate, list_candidates,
@@ -27,15 +24,23 @@ from app.db import (
     list_users, revoke_auth_session,
 )
 from app.documents import extract_document_text, safe_filename
+from app.storage import download_document, upload_document
 from app.ai_service import extract_jd_requirements, analyze_resume
 
 st.set_page_config(page_title="Resume Intelligence Assistant", page_icon="🧭", layout="wide")
-init_db()
-bootstrap_admin(
-    BOOTSTRAP_ADMIN_USERNAME,
-    BOOTSTRAP_ADMIN_DISPLAY_NAME,
-    BOOTSTRAP_ADMIN_PASSWORD,
-)
+
+
+@st.cache_resource
+def initialize_database() -> None:
+    init_db()
+    bootstrap_admin(
+        BOOTSTRAP_ADMIN_USERNAME,
+        BOOTSTRAP_ADMIN_DISPLAY_NAME,
+        BOOTSTRAP_ADMIN_PASSWORD,
+    )
+
+
+initialize_database()
 
 st.markdown("""
 <style>
@@ -109,33 +114,35 @@ def uploader_name(candidate: dict) -> str:
     return candidate.get("uploaded_by_display_name") or "Legacy import"
 
 
-def resolve_upload(stored_path: str, upload_dir: Path) -> Path | None:
-    """Resolve uploads created in this workspace or moved here with an older database."""
-    path = Path(stored_path)
-    if path.is_file():
-        return path
-    relocated = upload_dir / path.name
-    return relocated if relocated.is_file() else None
-
-
-def file_mime(path: Path | None) -> str:
-    if path and path.suffix.lower() == ".pdf":
+def file_mime(filename: str) -> str:
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".pdf":
         return "application/pdf"
-    if path and path.suffix.lower() == ".docx":
+    if suffix == ".docx":
         return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     return "application/octet-stream"
 
 
-def document_download(label: str, stored_path: str, upload_dir: Path, filename: str, key: str) -> None:
-    path = resolve_upload(stored_path, upload_dir)
+@st.cache_data(ttl=300, show_spinner=False)
+def cached_document(stored_path: str) -> bytes:
+    return download_document(stored_path)
+
+
+def document_download(label: str, stored_path: str, filename: str, key: str) -> None:
+    try:
+        data = cached_document(stored_path)
+        error = None
+    except Exception as exc:
+        data = b""
+        error = str(exc)
     st.download_button(
         label,
-        data=path.read_bytes() if path else b"",
+        data=data,
         file_name=filename,
-        mime=file_mime(path),
+        mime=file_mime(filename),
         key=key,
-        disabled=path is None,
-        help=None if path else "The original uploaded file could not be found.",
+        disabled=bool(error),
+        help=f"The original uploaded file could not be loaded: {error}" if error else None,
         width="stretch",
     )
 
@@ -158,11 +165,10 @@ def list_to_lines(value) -> str:
     return "\n".join(lines)
 
 
-def save_upload(uploaded_file, folder: Path, prefix: str) -> Path:
-    safe = safe_filename(uploaded_file.name)
-    path = folder / f"{prefix}_{uuid.uuid4().hex[:10]}_{safe}"
-    path.write_bytes(uploaded_file.getvalue())
-    return path
+def save_upload(uploaded_file, folder: str, prefix: str) -> str:
+    return upload_document(
+        uploaded_file.getvalue(), safe_filename(uploaded_file.name), folder, prefix
+    )
 
 
 def guidance_badge(value: str):
@@ -345,8 +351,9 @@ def page_create_job():
             for error in errors: st.error(error)
         else:
             try:
-                file_path = save_upload(jd_file, JD_UPLOAD_DIR, rr_number.replace("/", "_"))
-                jd_text = extract_document_text(file_path)
+                jd_bytes = jd_file.getvalue()
+                jd_text = extract_document_text(jd_bytes, jd_file.name)
+                object_key = save_upload(jd_file, "jds", rr_number.replace("/", "_"))
                 user_inputs = {
                     "gating_requirements": lines_to_list(gating),
                     "important_requirements": lines_to_list(important),
@@ -358,7 +365,7 @@ def page_create_job():
                 st.session_state.pending_job = {
                     "rr_number": rr_number.strip().upper(), "project_name": project_name.strip(),
                     "job_title": job_title.strip(), "jd_filename": jd_file.name,
-                    "jd_path": str(file_path), "jd_text": jd_text,
+                    "jd_path": object_key, "jd_text": jd_text,
                     "gating_requirements": extracted.get("gating_requirements", []),
                     "important_requirements": extracted.get("important_requirements", []),
                     "negotiable_requirements": extracted.get("negotiable_requirements", []),
@@ -419,7 +426,7 @@ def page_jobs():
             )
             with d:
                 document_download(
-                    "Download JD", job["jd_path"], JD_UPLOAD_DIR, job["jd_filename"],
+                    "Download JD", job["jd_path"], job["jd_filename"],
                     key=f"download_job_jd_{job['id']}",
                 )
 
@@ -446,7 +453,7 @@ def page_candidate_screening():
         heading.caption(job["project_name"])
         with download:
             document_download(
-                "Download JD", job["jd_path"], JD_UPLOAD_DIR, job["jd_filename"],
+                "Download JD", job["jd_path"], job["jd_filename"],
                 key=f"screening_jd_{job['id']}",
             )
         with st.expander("View saved screening criteria"):
@@ -469,11 +476,12 @@ def page_candidate_screening():
         progress = st.progress(0)
         for index, upload in enumerate(uploads, start=1):
             try:
-                path = save_upload(upload, RESUME_UPLOAD_DIR, f"job{job_id}_{index}")
-                resume_text = extract_document_text(path)
+                resume_bytes = upload.getvalue()
+                resume_text = extract_document_text(resume_bytes, upload.name)
+                object_key = save_upload(upload, "resumes", f"job{job_id}_{index}")
                 candidate_id = create_candidate({
                     "job_id": job_id, "candidate_name": Path(upload.name).stem,
-                    "resume_filename": upload.name, "resume_path": str(path), "resume_text": resume_text,
+                    "resume_filename": upload.name, "resume_path": object_key, "resume_text": resume_text,
                     "uploaded_by_user_id": current_user()["id"],
                 })
                 with st.spinner(f"Analyzing {upload.name}..."):
@@ -536,13 +544,13 @@ def page_candidate_history():
     resume_download, jd_download, assessment_download = st.columns(3)
     with resume_download:
         document_download(
-            "Download resume", candidate["resume_path"], RESUME_UPLOAD_DIR,
-            candidate["resume_filename"], key=f"candidate_resume_{candidate['id']}",
+            "Download resume", candidate["resume_path"], candidate["resume_filename"],
+            key=f"candidate_resume_{candidate['id']}",
         )
     with jd_download:
         document_download(
-            "Download JD", candidate["jd_path"], JD_UPLOAD_DIR,
-            candidate["jd_filename"], key=f"candidate_jd_{candidate['id']}",
+            "Download JD", candidate["jd_path"], candidate["jd_filename"],
+            key=f"candidate_jd_{candidate['id']}",
         )
     if candidate["assessment"]:
         with assessment_download:
@@ -760,7 +768,7 @@ def main():
             st.success("AI API configured")
         else:
             st.warning("AI API key not configured")
-        st.caption("SQLite storage")
+        st.caption("Supabase persistent storage")
     current_page.run()
 
 

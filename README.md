@@ -15,14 +15,16 @@ A local Streamlit application for creating reusable job openings and evaluating 
 - Attribute every newly uploaded resume to the signed-in administrator or recruiter.
 - Analyze resume evidence against each requirement, including evidence status, source location, interpretation, confidence and follow-up.
 - Generate candidate-specific recruiter clarification prompts and technical interview questions.
-- Store uploaded resumes and candidate assessments locally in SQLite-backed records.
+- Store jobs, users and assessments in Supabase PostgreSQL and documents in a
+  private Supabase Storage bucket.
 - View previous candidates and their saved results by job opening or across all jobs.
 - Download a candidate assessment as JSON.
 
 ## Requirements
 
 - Python 3.10+
-- An OpenAI API key for LLM-based JD extraction and resume analysis
+- A Groq or OpenAI API key for LLM-based JD extraction and resume analysis
+- A Supabase project with a private Storage bucket named `documents`
 
 ## Setup (Windows PowerShell)
 
@@ -35,7 +37,7 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Open `.env` and set `OPENAI_API_KEY`. You can change `OPENAI_MODEL` if your account has access to another compatible model.
+Open `.env` and configure the LLM and Supabase values shown in `.env.example`.
 
 Run:
 
@@ -54,7 +56,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Add your API key to `.env`, then run:
+Configure the LLM and Supabase values in `.env`, then run:
 
 ```bash
 streamlit run streamlit_app.py
@@ -62,13 +64,17 @@ streamlit run streamlit_app.py
 
 ## Streamlit Community Cloud deployment
 
-The SQLite database is not committed to Git, so a new cloud deployment starts
-without local user accounts. In the app's **Settings → Secrets**, configure the
-initial administrator alongside the API configuration:
+In the app's **Settings → Secrets**, configure Supabase, the initial
+administrator and the API configuration:
 
 ```toml
 LLM_PROVIDER = "groq"
 GROQ_API_KEY = "your-groq-api-key"
+
+DATABASE_URL = "postgresql://postgres.PROJECT_REF:ENCODED_PASSWORD@POOLER_HOST:5432/postgres"
+SUPABASE_URL = "https://PROJECT_REF.supabase.co"
+SUPABASE_SERVICE_ROLE_KEY = "your-private-service-role-key"
+SUPABASE_BUCKET = "documents"
 
 BOOTSTRAP_ADMIN_USERNAME = "admin"
 BOOTSTRAP_ADMIN_DISPLAY_NAME = "Administrator"
@@ -79,9 +85,8 @@ Reboot the app after saving the secrets. The administrator is created only when
 the users table is empty, and the password is stored only as a salted PBKDF2 hash.
 After signing in, create recruiter accounts from **Recruiter Accounts**.
 
-Because Community Cloud's local filesystem is not durable storage, SQLite data
-can be lost when the app is redeployed or restarted. Use a managed database and
-durable object storage before relying on this deployment for production data.
+The app uses Supabase PostgreSQL and a private Supabase Storage bucket so records
+and uploaded documents survive Streamlit Community Cloud redeployments and restarts.
 
 ## Typical workflow
 
@@ -99,12 +104,12 @@ job openings or manage users.
 
 ## Storage
 
-- SQLite database: `data/resume_screening.db` (users, roles, password hashes,
-  hashed authentication sessions, jobs, candidates, uploader attribution and assessment JSON)
-- JD files: `data/uploads/jds/`
-- Candidate resumes: `data/uploads/resumes/`
-
-Back up the `data/` folder to preserve job openings, uploaded documents and results. Do not delete or share the database independently of its corresponding uploaded files.
+- Supabase PostgreSQL stores users, hashed authentication sessions, jobs,
+  candidates, uploader attribution and assessment JSON.
+- A private Supabase Storage bucket stores JD files and candidate resumes under
+  the `jds/` and `resumes/` prefixes.
+- `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and
+  `SUPABASE_BUCKET` must be configured in `.env` locally and in Streamlit Secrets.
 
 ## Important limitations of this MVP
 
